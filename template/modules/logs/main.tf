@@ -253,6 +253,11 @@ resource "google_dataflow_flex_template_job" "log_forwarder" {
     maxReplayAttempts         = tostring(var.max_replay_attempts)
     replaySubscription        = "projects/${var.project_id}/subscriptions/${local.log_dlq_replay_sub_name}"
     replayBatchSize           = tostring(var.replay_batch_size)
+    batchShards               = tostring(var.batch_shards)
+    maxMessageAgeMinutes      = tostring(var.max_message_age_minutes)
+    connectTimeoutSeconds     = tostring(var.connect_timeout_seconds)
+    requestTimeoutSeconds     = tostring(var.request_timeout_seconds)
+    replayMaxDelaySeconds     = tostring(var.replay_max_delay_seconds)
     monitoringConfigurationId = var.mconfig_id
   }
 
