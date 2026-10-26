@@ -37,7 +37,6 @@ variable "mconfig_id" {
   description = "Dynatrace monitoring configuration ID (GCP connection ID)"
   type        = string
   default     = ""
-
   # mconfig_id is always a lowercase UUID (36 chars) and is suffixed onto the Dataflow job name
   # and GCS bucket names. Empty is allowed to preserve the default when log forwarding is disabled.
   validation {

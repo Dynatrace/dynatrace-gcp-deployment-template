@@ -64,6 +64,31 @@ variable "replay_batch_size" {
   type        = number
 }
 
+variable "batch_shards" {
+  description = "Number of batch keys per batching stage (live and replay each); bounds concurrent batch sends per stage"
+  type        = number
+}
+
+variable "max_message_age_minutes" {
+  description = "Maximum message age in minutes before a message is dead-lettered as permanent instead of sent to Dynatrace, which rejects logs older than 24h; 0 disables"
+  type        = number
+}
+
+variable "connect_timeout_seconds" {
+  description = "Connect timeout in seconds for HTTP requests to Dynatrace"
+  type        = number
+}
+
+variable "request_timeout_seconds" {
+  description = "Per-request timeout in seconds for HTTP requests to Dynatrace"
+  type        = number
+}
+
+variable "replay_max_delay_seconds" {
+  description = "Maximum random delay in seconds before a replayed message is retried (also the start of the HTTP 429 exponential backoff); 0 disables"
+  type        = number
+}
+
 variable "mconfig_id" {
   description = "Identifier sent to Dynatrace as the Dt-Configuration-Id header on every forwarded batch"
   type        = string

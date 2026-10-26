@@ -1,6 +1,6 @@
 {
   "name": "Dynatrace Log Forwarder",
-  "description": "Reads messages from a Pub/Sub subscription and forwards them to the Dynatrace log ingest endpoint.",
+  "description": "Reads messages from a Pub/Sub subscription and forwards them to the Dynatrace GCP Pub/Sub logs endpoint.",
   "parameters": [
     {
       "name": "subscription",
@@ -11,8 +11,8 @@
     },
     {
       "name": "dynatraceUrl",
-      "label": "Dynatrace Log Ingest URL",
-      "helpText": "Dynatrace log ingest endpoint, e.g. https://example.live.dynatrace.com/api/gcp/pubsub/v1/logs",
+      "label": "Dynatrace Logs Endpoint URL",
+      "helpText": "Dynatrace GCP Pub/Sub logs endpoint, e.g. https://abc1234d.da.dynatrace.com/api/gcp/pubsub/v1/logs",
       "isOptional": false
     },
     {
@@ -27,7 +27,15 @@
       "label": "Window Duration (seconds)",
       "helpText": "Maximum time to buffer events before flushing a partial batch.",
       "isOptional": true,
-      "defaultValue": "10",
+      "defaultValue": "30",
+      "regexes": ["^[1-9][0-9]*$"]
+    },
+    {
+      "name": "batchShards",
+      "label": "Batch Shards",
+      "helpText": "Number of batch keys per batching stage (live and replay each). At most this many batches are buffered and sent concurrently per stage, regardless of worker count; with low traffic a stage sends about batchShards x (60 / windowSeconds) requests per minute. Must be at least 1.",
+      "isOptional": true,
+      "defaultValue": "8",
       "regexes": ["^[1-9][0-9]*$"]
     },
     {
@@ -35,16 +43,24 @@
       "label": "Batch Size",
       "helpText": "Maximum number of log events per Dynatrace ingest request.",
       "isOptional": true,
-      "defaultValue": "1000",
+      "defaultValue": "45000",
       "regexes": ["^[1-9][0-9]*$"]
     },
     {
       "name": "maxBatchBytes",
       "label": "Max Batch Bytes",
-      "helpText": "Maximum uncompressed batch size in bytes before flushing, in addition to Batch Size. Keep below the Dynatrace log ingest request limit (~50 MB).",
+      "helpText": "Maximum uncompressed batch size in bytes before flushing, in addition to Batch Size. Keep below the Dynatrace request size limit (50 MB).",
       "isOptional": true,
       "defaultValue": "10485760",
       "regexes": ["^[1-9][0-9]*$"]
+    },
+    {
+      "name": "maxMessageAgeMinutes",
+      "label": "Max Message Age (minutes)",
+      "helpText": "Maximum message age in minutes, measured from the payload's top-level RFC 3339 timestamp (the original Pub/Sub publish time if it has none). Older messages are dead-lettered as permanent (too_old) instead of being sent to Dynatrace, which rejects logs older than 24h. The default of 1410 (23h30m) leaves a 30-minute safety margin. Set to 0 to disable.",
+      "isOptional": true,
+      "defaultValue": "1410",
+      "regexes": ["^[0-9]+$"]
     },
     {
       "name": "deadLetterTopic",
@@ -54,27 +70,51 @@
       "regexes": ["^projects\\/[^\\n\\r\\/]+\\/topics\\/[^\\n\\r\\/]+$"]
     },
     {
-      "name": "maxReplayAttempts",
-      "label": "Max Replay Attempts",
-      "helpText": "Maximum dead-letter delivery attempts before a message is marked permanent (dt-dlq-permanent=true) and excluded from replay. Bounds replay loops.",
+      "name": "connectTimeoutSeconds",
+      "label": "Connect Timeout (seconds)",
+      "helpText": "Connect timeout in seconds for HTTP requests to Dynatrace.",
       "isOptional": true,
-      "defaultValue": "5",
-      "regexes": ["^(0|[1-9][0-9]*)$"]
+      "defaultValue": "30",
+      "regexes": ["^[1-9][0-9]*$"]
+    },
+    {
+      "name": "requestTimeoutSeconds",
+      "label": "Request Timeout (seconds)",
+      "helpText": "Per-request timeout in seconds for HTTP requests to Dynatrace.",
+      "isOptional": true,
+      "defaultValue": "30",
+      "regexes": ["^[1-9][0-9]*$"]
     },
     {
       "name": "replaySubscription",
       "label": "Replay Subscription (optional)",
-      "helpText": "Optional subscription on the dead-letter topic, filtered to dt-dlq-permanent=\"false\", that this same job also consumes to replay retriable failures in-place. Leave unset to disable.",
+      "helpText": "Optional. Leave unset to disable replay: without it the job never reads the dead-letter topic, so failed messages are not retried automatically. Set to a subscription on the dead-letter topic, filtered to dt-dlq-permanent=\"false\", to retry retriable failures in-place.",
       "isOptional": true,
       "regexes": ["^projects\\/[^\\n\\r\\/]+\\/subscriptions\\/[^\\n\\r\\/]+$"]
     },
     {
       "name": "replayBatchSize",
       "label": "Replay Batch Size",
-      "helpText": "Batch size for the 2nd replay tier. Replay batch size de-escalates with retries: 1st retry uses Batch Size, 2nd uses this, 3rd+ are replayed one-by-one.",
+      "helpText": "Maximum number of events per batch for replayed dead-letter messages, applied to every retry attempt. Replay is batched separately from live traffic, and a smaller value limits how many messages one failing batch can send back to the DLQ. Only applies when Replay Subscription is set.",
       "isOptional": true,
-      "defaultValue": "50",
+      "defaultValue": "5000",
       "regexes": ["^[1-9][0-9]*$"]
+    },
+    {
+      "name": "replayMaxDelaySeconds",
+      "label": "Replay Max Delay (seconds)",
+      "helpText": "Maximum random delay in seconds before a replayed message is retried: each message waits a random 0..this long after being read from the replay subscription. For HTTP 429 throttling it is the starting point of an exponential backoff that doubles per throttle up to a separate 15-minute cap. Set to 0 to disable the delay (and the backoff). Only applies when Replay Subscription is set.",
+      "isOptional": true,
+      "defaultValue": "60",
+      "regexes": ["^[0-9]+$"]
+    },
+    {
+      "name": "maxReplayAttempts",
+      "label": "Max Replay Attempts",
+      "helpText": "Optional. Maximum number of replays of a message after its first (live) send, so a message is sent at most 1 + this value times. After that it is marked permanent (dt-dlq-permanent=true) and excluded from replay. Bounds replay loops. 0 parks a message after its first failure. HTTP 429 throttling does not count toward this limit: throttled messages are retried until Max Message Age parks them. Only applies when Replay Subscription is set.",
+      "isOptional": true,
+      "defaultValue": "3",
+      "regexes": ["^[0-9]+$"]
     },
     {
       "name": "monitoringConfigurationId",
