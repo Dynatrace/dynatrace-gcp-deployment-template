@@ -38,11 +38,15 @@ resource "google_pubsub_topic" "log_forwarder_dlq" {
   labels  = var.labels
 }
 
+# Inspection subscription: holds only parked (permanent) messages. Retriable and throttled
+# copies are delivered to the replay subscription below
 resource "google_pubsub_subscription" "log_forwarder_dlq" {
   name    = local.log_dlq_subscription_name
   topic   = google_pubsub_topic.log_forwarder_dlq.id
   project = var.project_id
   labels  = var.labels
+
+  filter = "attributes.dt-dlq-permanent = \"true\""
 
   ack_deadline_seconds       = 120
   message_retention_duration = "604800s"
