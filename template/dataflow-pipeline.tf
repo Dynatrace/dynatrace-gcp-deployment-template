@@ -144,7 +144,7 @@ variable "replay_max_delay_seconds" {
 variable "dataflow_image_tag" {
   description = "Tag of the dynatrace-gcp-dataflow-template image to deploy"
   type        = string
-  default     = "1.0.3"
+  default     = "1.0.6"
 
   # Dots are sanitized to hyphens when building the Dataflow job name, but other characters
   # (e.g. '+' build metadata, uppercase) would produce an invalid job name and fail at apply.
